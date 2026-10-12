@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мониторинг Пасеки: Единый пульт BLE</title>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --primary: #0284c7;
+      --accent: #10b981; --warn: #f59e0b; --danger: #ef4444;
+      --text: #f8fafc; --sub: #94a3b8; --border: #334155;
+    }
+    body { font-family: -apple-system, sans-serif; background: var(--bg); color: var(--text); padding: 16px; margin: 0; display: flex; justify-content: center; }
+    .container { width: 100%; max-width: 480px; }
+    .card { background: var(--card); border-radius: 14px; padding: 20px; margin-bottom: 16px; border: 1px solid var(--border); }
+    h2 { margin-top: 0; text-align: center; color: #38bdf8; font-size: 20px; }
+    .status-bar { display: flex; justify-content: space-between; align-items: center; background: #090d16; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; border: 1px solid var(--border); }
+    .badge { padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: bold; text-transform: uppercase; }
+    .badge-off { background: #334155; color: var(--sub); }
+    .badge-sat { background: #065f46; color: #6ee7b7; }
+    .badge-gw  { background: #1e40af; color: #93c5fd; }
+    button { width: 100%; padding: 12px; margin: 6px 0; border: none; border-radius: 8px; font-size: 14px; font-weight: bold; cursor: pointer; color: white; }
+    .btn-conn { background: var(--primary); }
+    .btn-tare { background: var(--warn); }
+    .btn-cal  { background: var(--accent); }
+    .btn-save { background: #8b5cf6; }
+    .btn-exit { background: var(--danger); }
+    .weight-box { background: #022c22; border: 2px solid #059669; border-radius: 10px; padding: 16px; text-align: center; margin: 12px 0; }
+    .weight-val { font-size: 36px; font-weight: bold; color: #34d399; font-family: monospace; }
+    .telemetry { background: #090d16; border: 1px solid var(--border); padding: 10px; border-radius: 8px; font-family: monospace; color: #38bdf8; text-align: center; margin: 10px 0; }
+    input { width: 100%; box-sizing: border-box; padding: 9px; margin-top: 4px; background: #090d16; border: 1px solid var(--border); border-radius: 6px; color: white; }
+    label { display: block; font-size: 12px; color: var(--sub); margin-top: 8px; }
+    .row { display: flex; gap: 8px; } .row div { flex: 1; }
+    .hidden { display: none !important; }
+    .sec-title { font-size: 12px; text-transform: uppercase; color: var(--sub); border-bottom: 1px solid var(--border); padding-bottom: 4px; margin: 16px 0 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h2>Единый BLE Конфигуратор</h2>
+      <div class="status-bar">
+        <span id="devName">Не подключено</span>
+        <span id="devBadge" class="badge badge-off">Offline</span>
+      </div>
+      <button class="btn-conn" id="btnConn" onclick="toggleConnect()">Поиск и подключение</button>
+    </div>
+
+    <!-- Режим Сателлита -->
+    <div class="card hidden" id="panelSat">
+      <div class="sec-title">Калибровка улья</div>
+      <div class="weight-box">
+        <div style="font-size: 12px; color: #a7f3d0;">Текущий вес улья (Real-Time)</div>
+        <div class="weight-val" id="satWeight">--.-- кг</div>
+      </div>
+      <button class="btn-tare" onclick="satTare()">Обнулить тару (0.0 кг)</button>
+      <label>Вес эталонного груза (кг):</label>
+      <div class="row">
+        <div><input type="number" id="satCalW" step="0.1" value="5.0"></div>
+        <div><button class="btn-cal" onclick="satCalibrate()" style="margin-top: 4px;">Калибровать</button></div>
+      </div>
+      <button class="btn-exit" onclick="satSleep()" style="margin-top: 16px;">Завершить и усыпить</button>
+    </div>
+
+    <!-- Режим Базы -->
+    <div class="card hidden" id="panelGw">
+      <div class="sec-title">Статус шлюза</div>
+      <div class="telemetry" id="gwTelem">Ожидание телеметрии...</div>
+      <div class="sec-title">Очередь команд улья</div>
+      <button class="btn-tare" onclick="gwTare()">ТАРА в очередь</button>
+      <div class="row">
+        <div><input type="number" id="gwCalW" step="0.1" value="5.0"></div>
+        <div><button class="btn-cal" onclick="gwCalibrate()" style="margin-top: 4px;">Калибровка в очередь</button></div>
+      </div>
+      <div class="sec-title">Параметры сети</div>
+      <label>Wi-Fi SSID:</label><input type="text" id="gwSsid">
+      <label>Wi-Fi Пароль:</label><input type="password" id="gwPass">
+      <label>APN 4G:</label><input type="text" id="gwApn">
+      <button class="btn-save" onclick="gwSave()" style="margin-top: 14px;">Сохранить в NVS</button>
+      <button class="btn-exit" onclick="gwReboot()">Перезагрузить базу</button>
+    </div>
+  </div>
+
+  <script>
+    const SAT_SVC = "0000fff0-0000-1000-8000-00805f9b34fb";
+    const SAT_W   = "0000fff1-0000-1000-8000-00805f9b34fb";
+    const SAT_CMD = "0000fff2-0000-1000-8000-00805f9b34fb";
+
+    const GW_SVC   = "0000a000-0000-1000-8000-00805f9b34fb";
+    const GW_STAT  = "0000a001-0000-1000-8000-00805f9b34fb";
+    const GW_CMD   = "0000a002-0000-1000-8000-00805f9b34fb";
+    const GW_PARAM = "0000a003-0000-1000-8000-00805f9b34fb";
+
+    let dev = null, satCmd = null, gwCmd = null, gwParam = null;
+
+    async function toggleConnect() {
+      if (dev && dev.gatt.connected) { dev.gatt.disconnect(); return; }
+      try {
+        dev = await navigator.bluetooth.requestDevice({
+          filters: [{ name: 'HIVE-SCALE-SETUP' }, { name: 'HIVE-GATEWAY-BLE' }],
+          optionalServices: [SAT_SVC, GW_SVC]
+        });
+        dev.addEventListener('gattserverdisconnected', onDisconnect);
+        const server = await dev.gatt.connect();
+
+        if (dev.name === 'HIVE-SCALE-SETUP') {
+          document.getElementById('devName').innerText = dev.name;
+          document.getElementById('devBadge').innerText = "Сателлит";
+          document.getElementById('devBadge').className = "badge badge-sat";
+          const svc = await server.getPrimaryService(SAT_SVC);
+          satCmd = await svc.getCharacteristic(SAT_CMD);
+          const wChar = await svc.getCharacteristic(SAT_W);
+          await wChar.startNotifications();
+          wChar.addEventListener('characteristicvaluechanged', e => {
+            document.getElementById('satWeight').innerText = e.target.value.getFloat32(0, true).toFixed(2) + " кг";
+          });
+          document.getElementById('panelSat').classList.remove('hidden');
+          document.getElementById('panelGw').classList.add('hidden');
+        } else {
+          document.getElementById('devName').innerText = dev.name;
+          document.getElementById('devBadge').innerText = "Шлюз";
+          document.getElementById('devBadge').className = "badge badge-gw";
+          const svc = await server.getPrimaryService(GW_SVC);
+          gwCmd = await svc.getCharacteristic(GW_CMD);
+          gwParam = await svc.getCharacteristic(GW_PARAM);
+          const sChar = await svc.getCharacteristic(GW_STAT);
+          await sChar.startNotifications();
+          sChar.addEventListener('characteristicvaluechanged', e => {
+            document.getElementById('gwTelem').innerText = (new TextDecoder()).decode(e.target.value);
+          });
+          document.getElementById('panelGw').classList.remove('hidden');
+          document.getElementById('panelSat').classList.add('hidden');
+        }
+        document.getElementById('btnConn').innerText = "Отключиться";
+        document.getElementById('btnConn').style.background = "#475569";
+      } catch (err) {
+        alert("Ошибка BLE: " + err.message);
+      }
+    }
+
+    function onDisconnect() {
+      document.getElementById('devName').innerText = "Не подключено";
+      document.getElementById('devBadge').innerText = "Offline";
+      document.getElementById('devBadge').className = "badge badge-off";
+      document.getElementById('panelSat').classList.add('hidden');
+      document.getElementById('panelGw').classList.add('hidden');
+      document.getElementById('btnConn').innerText = "Поиск и подключение";
+      document.getElementById('btnConn').style.background = "var(--primary)";
+    }
+
+    async function satTare() {
+      if (satCmd) { await satCmd.writeValue(new Uint8Array([0x01])); alert("Тара сброшена!"); }
+    }
+    async function satCalibrate() {
+      if (!satCmd) return;
+      const w = parseFloat(document.getElementById('satCalW').value);
+      const buf = new ArrayBuffer(5); const view = new DataView(buf);
+      view.setUint8(0, 0x02); view.setFloat32(1, w, true);
+      await satCmd.writeValue(buf); alert("Откалибровано под " + w + " кг!");
+    }
+    async function satSleep() {
+      if (satCmd) { await satCmd.writeValue(new Uint8Array([0x00])); alert("Ушел в сон."); }
+    }
+    async function gwTare() {
+      if (gwCmd) { await gwCmd.writeValue(new Uint8Array([0x01])); alert("Тара в очереди шлюза!"); }
+    }
+    async function gwCalibrate() {
+      if (!gwCmd) return;
+      const w = parseFloat(document.getElementById('gwCalW').value);
+      const buf = new ArrayBuffer(5); const view = new DataView(buf);
+      view.setUint8(0, 0x02); view.setFloat32(1, w, true);
+      await gwCmd.writeValue(buf); alert("Калибровка в очереди!");
+    }
+    async function gwWrite(k, v) {
+      if (v) { await gwParam.writeValue(new TextEncoder().encode(k + "=" + v)); await new Promise(r => setTimeout(r, 60)); }
+    }
+    async function gwSave() {
+      if (!gwParam) return;
+      await gwWrite("ssid", document.getElementById('gwSsid').value);
+      await gwWrite("pass", document.getElementById('gwPass').value);
+      await gwWrite("apn", document.getElementById('gwApn').value);
+      alert("Сохранено в NVS!");
+    }
+    async function gwReboot() {
+      if (gwCmd) { await gwCmd.writeValue(new Uint8Array([0xAA])); alert("Шлюз перезагружается."); }
+    }
+  </script>
+</body>
+</html>
