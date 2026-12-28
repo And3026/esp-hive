@@ -1,13 +1,10 @@
-const CACHE_NAME = 'hive-pwa-v1'; // При любом обновлении меняйте на v2, v3...
+const CACHE_NAME = 'hive-pwa-v1';
 const ASSETS = [
   './',
   './index.html',
-  './manifest.json',
-  './icon-192.png',
-  './icon-512.png'
+  './manifest.json'
 ];
 
-// Установка и кэширование
 self.addEventListener('install', (e) => {
   self.skipWaiting();
   e.waitUntil(
@@ -15,7 +12,6 @@ self.addEventListener('install', (e) => {
   );
 });
 
-// Активация и удаление старых версий кэша
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
@@ -27,7 +23,6 @@ self.addEventListener('activate', (e) => {
   self.clients.claim();
 });
 
-// Отдача из кэша (офлайн-режим)
 self.addEventListener('fetch', (e) => {
   e.respondWith(
     caches.match(e.request).then((res) => res || fetch(e.request))
