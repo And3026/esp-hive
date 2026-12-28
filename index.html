@@ -1,14 +1,120 @@
+<!DOCTYPE html>
+<html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <title>BeeHive Telemetry</title>
 
-  <!-- Ссылка на манифест (строго относительный путь ./ ) -->
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#f59e0b">
 
-  <!-- Для iOS (Safari не всегда берет иконку из manifest.json) -->
+  <!-- Поддержка установки на iOS -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="apple-touch-icon" href="./icon-192.png">
+  <meta name="apple-mobile-web-app-title" content="BeeHive">
+  <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='40' fill='%23111827'/><text x='50%25' y='55%25' font-size='100' text-anchor='middle' dominant-baseline='middle'>🐝</text></svg>">
+
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #f59e0b;
+      --ok: #10b981;
+      --warn: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 16px; min-height: 100vh; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid #334155; }
+    h1 { font-size: 1.25rem; color: var(--accent); display: flex; align-items: center; gap: 8px; }
+    .status { font-size: 0.75rem; padding: 4px 10px; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: var(--ok); }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px; }
+    .card { background: var(--card); border-radius: 14px; padding: 14px; border: 1px solid #334155; }
+    .card.full { grid-column: span 2; }
+    .label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px; }
+    .value { font-size: 1.5rem; font-weight: 700; }
+    .sub { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+    .alert-box { background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: var(--ok); padding: 12px; border-radius: 12px; font-size: 0.9rem; margin-bottom: 16px; }
+    .alert-box.danger { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.3); color: var(--warn); }
+    .btn { width: 100%; background: var(--accent); color: #111827; border: none; border-radius: 12px; padding: 14px; font-size: 1rem; font-weight: 700; cursor: pointer; }
+    .btn:active { opacity: 0.85; }
+    .meta { text-align: center; font-size: 0.75rem; color: var(--muted); margin-top: 14px; }
+  </style>
 </head>
+<body>
+  <header>
+    <h1>🐝 BeeHive PWA</h1>
+    <span class="status" id="netStatus">Online</span>
+  </header>
+
+  <div class="alert-box" id="alertBox">
+    Состояние семьи: <strong>Норма</strong> (тревог нет)
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">Вес улья</div>
+      <div class="value" id="weight">42.3 кг</div>
+      <div class="sub">+0.4 кг за сутки</div>
+    </div>
+    <div class="card">
+      <div class="label">Температура</div>
+      <div class="value" id="temp">34.8 °C</div>
+      <div class="sub">В гнезде (норма)</div>
+    </div>
+    <div class="card">
+      <div class="label">Звук (Пик)</div>
+      <div class="value" id="freq">218 Гц</div>
+      <div class="sub">Центроид: 224 Гц</div>
+    </div>
+    <div class="card">
+      <div class="label">Громкость</div>
+      <div class="value" id="rms">-23.5 дБ</div>
+      <div class="sub">Фон ровный</div>
+    </div>
+    <div class="card full">
+      <div class="label">Батарея (LiFePO4)</div>
+      <div class="value" id="battery">3.28 В</div>
+      <div class="sub">~85% заряда · Последний пакет: <span id="lastUpdate">—</span></div>
+    </div>
+  </div>
+
+  <button class="btn" id="refreshBtn">Обновить данные</button>
+  <div class="meta">v1.0 · Офлайн-кэш активен</div>
+
+  <script>
+    // Отображение статуса сети
+    function updateNetStatus() {
+      const el = document.getElementById('netStatus');
+      if (navigator.onLine) {
+        el.textContent = 'Online';
+        el.style.color = '#10b981';
+        el.style.background = 'rgba(16, 185, 129, 0.15)';
+      } else {
+        el.textContent = 'Offline';
+        el.style.color = '#f59e0b';
+        el.style.background = 'rgba(245, 158, 11, 0.15)';
+      }
+    }
+    window.addEventListener('online', updateNetStatus);
+    window.addEventListener('offline', updateNetStatus);
+    updateNetStatus();
+
+    // Кнопка обновления (позже сюда подключается fetch или Web Bluetooth)
+    document.getElementById('refreshBtn').addEventListener('click', () => {
+      const now = new Date().toLocaleTimeString('ru-RU');
+      document.getElementById('lastUpdate').textContent = now;
+    });
+    document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString('ru-RU');
+
+    // Регистрация Service Worker
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js', { scope: './' })
+          .catch(err => console.error('SW error:', err));
+      });
+    }
+  </script>
+</body>
+</html>
